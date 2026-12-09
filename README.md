@@ -7,7 +7,10 @@ Application web complète (type ATS léger) pour gérer un process de recrutemen
 - **Pipeline de recrutement** en 6 étapes : Candidature reçue → Présélection → Entretien → Offre envoyée → Embauché, plus Rejeté (étapes terminales). Chaque changement est journalisé avec date et commentaire.
 - **Fiche candidat** : changement d'étape, historique complet du process, suppression.
 - **Tableau de bord** : statistiques (offres ouvertes, candidatures, process en cours, embauches, répartition par étape) et candidatures récentes.
-- **API JSON** : `GET /api/stats` et `GET /api/candidats`.
+- **API JSON** : `GET /api/stats`, `GET /api/candidats` et `GET /api/pertinence`.
+- **Sélection intelligente des CV (IA)** : onglet « 🎯 Pertinence IA » qui score chaque candidature (0–100 %) par rapport à l'offre et classe les CV les plus pertinents, avec les mots-clés correspondants et un bouton pour passer automatiquement les meilleurs candidats en présélection.
+
+Le scoring fonctionne **hors ligne** par défaut (analyse de mots-clés en Python pur, aucune dépendance). Si la variable d'environnement `MISTRAL_API_KEY` est définie, l'évaluation est confiée à l'API Mistral (bascule automatique sur le mode local en cas d'erreur).
 
 ## Prérequis
 
@@ -16,6 +19,7 @@ Python 3.10+ uniquement — aucune dépendance externe (serveur `http.server` + 
 ## Lancement
 
 ```bash
+cd recrutement
 python3 app.py
 ```
 
