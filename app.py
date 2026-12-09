@@ -13,6 +13,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import scoring
+
 DB_PATH = "recrutement.db"
 HOST, PORT = "127.0.0.1", 8000
 
@@ -121,6 +123,7 @@ PAGE = """<!DOCTYPE html>
   <a href="/offres" class="{nav_offres}">💼 Offres</a>
   <a href="/candidats" class="{nav_candidats}">👥 Candidats</a>
   <a href="/pipeline" class="{nav_pipeline}">🔄 Pipeline</a>
+  <a href="/pertinence" class="{nav_pertinence}">🎯 Pertinence IA</a>
 </header>
 <main>{contenu}</main>
 </body>
@@ -135,11 +138,41 @@ def page(titre, contenu, nav=""):
         nav_offres="actif" if nav == "offres" else "",
         nav_candidats="actif" if nav == "candidats" else "",
         nav_pipeline="actif" if nav == "pipeline" else "",
+        nav_pertinence="actif" if nav == "pertinence" else "",
     )
 
 
 def badge(etape):
     return f'<span class="badge etape-{esc(etape)}">{esc(ETAPE_LABELS.get(etape, etape))}</span>'
+
+
+def badge_score(score):
+    if score >= 70:
+        couleur = "#1e9e6a"
+    elif score >= 40:
+        couleur = "#d98a06"
+    else:
+        couleur = "#c0392b"
+    return f'<span class="badge" style="background:{couleur}">{score} %</span>'
+
+
+def pertinence_offre(con, oid):
+    o = con.execute("SELECT * FROM offres WHERE id = ?", (oid,)).fetchone()
+    if not o:
+        return None, []
+    lignes = con.execute(
+        "SELECT id, nom, email, cv, etape FROM candidats WHERE offre_id = ? ORDER BY id DESC", (oid,)
+    ).fetchall()
+    resultats = []
+    for r in lignes:
+        texte_offre = f"{o['titre']} {o['description']} {o['service']}"
+        score, mots = scoring.score(r["cv"] or "", texte_offre)
+        resultats.append(
+            {"id": r["id"], "nom": r["nom"], "email": r["email"], "etape": r["etape"],
+             "score": score, "mots_cles": mots}
+        )
+    resultats.sort(key=lambda x: x["score"], reverse=True)
+    return o, resultats
 
 
 def options_offres(con, selected=""):
@@ -199,7 +232,8 @@ def page_offres(con, msg=""):
         f"<tr><td><strong>{esc(r['titre'])}</strong><br><small>{esc(r['description'])}</small></td>"
         f"<td>{esc(r['service'])}</td><td>{esc(r['localisation'])}</td><td>{esc(r['type_contrat'])}</td>"
         f"<td>{'ouverte' if r['statut'] == 'ouverte' else 'clôturée'}</td><td>{esc(r['date_creation'])}</td>"
-        f"<td><form method='post' action='/offres/{r['id']}/supprimer' style='display:inline'>"
+        f"<td><a class='bouton' href='/offres/{r['id']}/pertinence'>🎯 CV pertinents</a> "
+        f"<form method='post' action='/offres/{r['id']}/supprimer' style='display:inline'>"
         f"<button class='bouton danger' type='submit'>Supprimer</button></form></td></tr>"
         for r in rows
     ) or '<tr><td colspan="6">Aucune offre. <a href="/offres/nouveau">Créer la première</a>.</td></tr>'
@@ -300,6 +334,56 @@ def page_candidat(con, cid, msg=""):
     return page(f"Candidat : {c['nom']}", contenu, "candidats")
 
 
+def page_pertinence_offre(con, oid, msg=""):
+    o, resultats = pertinence_offre(con, oid)
+    if o is None:
+        return None
+    lignes = "".join(
+        f"<tr><td>{badge_score(r['score'])}</td>"
+        f"<td><a href='/candidats/{r['id']}'><strong>{esc(r['nom'])}</strong></a><br><small>{esc(r['email'])}</small></td>"
+        f"<td>{badge(r['etape'])}</td>"
+        f"<td><small>{esc(', '.join(r['mots_cles'][:8])) or '—'}</small></td>"
+        f"<td>"
+        + (f"<form method='post' action='/candidats/{r['id']}/etape' style='display:inline'>"
+           f"<input type='hidden' name='etape' value='preselection'>"
+           f"<input type='hidden' name='commentaire' value='Sélectionné automatiquement par le moteur de pertinence IA'>"
+           f"<button class='bouton' type='submit'>Passer en présélection</button></form>"
+           if r["etape"] == "recu" else "")
+        + "</td></tr>"
+        for r in resultats
+    ) or '<tr><td colspan="5">Aucune candidature pour cette offre.</td></tr>'
+    contenu = f"""
+    {'<div class="msg">' + esc(msg) + '</div>' if msg else ''}
+    <div class="carte">
+      <h2>🎯 Pertinence des CV — {esc(o['titre'])}</h2>
+      <p><a class="bouton secondaire" href="/offres">← Retour aux offres</a></p>
+      <table><tr><th>Score IA</th><th>Candidat</th><th>Étape</th><th>Mots-clés correspondants</th><th>Action</th></tr>{lignes}</table>
+    </div>"""
+    return page(f"Pertinence — {o['titre']}", contenu, "pertinence")
+
+
+def page_pertinence_globale(con):
+    offres = con.execute("SELECT * FROM offres WHERE statut = 'ouverte' ORDER BY id DESC").fetchall()
+    blocs = ""
+    for o in offres:
+        _, resultats = pertinence_offre(con, o["id"])
+        top = resultats[:3]
+        lignes = "".join(
+            f"<tr><td>{badge_score(r['score'])}</td>"
+            f"<td><a href='/candidats/{r['id']}'>{esc(r['nom'])}</a></td>"
+            f"<td>{badge(r['etape'])}</td></tr>"
+            for r in top
+        ) or '<tr><td colspan="3">Aucune candidature</td></tr>'
+        blocs += f"""
+        <div class="carte"><h3>{esc(o['titre'])} — {esc(o['localisation'])}
+        <a class="bouton" href="/offres/{o['id']}/pertinence" style="float:right">Voir tous les CV</a></h3>
+        <table><tr><th>Score IA</th><th>Candidat</th><th>Étape</th></tr>{lignes}</table></div>"""
+    if not blocs:
+        blocs = '<div class="carte">Aucune offre ouverte. <a href="/offres/nouveau">Créer une offre</a>.</div>'
+    contenu = f"<h2>🎯 Sélection intelligente des CV les plus pertinents</h2>{blocs}"
+    return page("Pertinence IA", contenu, "pertinence")
+
+
 def page_pipeline(con):
     colonnes = ""
     for cle, label in TOUTES_ETAPES:
@@ -364,6 +448,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.repondre(200, page_nouveau_candidat(con))
             elif chemin == "/pipeline":
                 self.repondre(200, page_pipeline(con))
+            elif chemin == "/pertinence":
+                self.repondre(200, page_pertinence_globale(con))
+            elif chemin.startswith("/offres/") and chemin.endswith("/pertinence"):
+                try:
+                    oid = int(chemin.split("/")[2])
+                except (IndexError, ValueError):
+                    self.repondre(404, page("Introuvable", "<div class='carte'>Offre introuvable.</div>"))
+                    return
+                html_o = page_pertinence_offre(con, oid, msg)
+                if html_o:
+                    self.repondre(200, html_o)
+                else:
+                    self.repondre(404, page("Introuvable", "<div class='carte'>Offre introuvable.</div>"))
             elif chemin.startswith("/candidats/"):
                 try:
                     cid = int(chemin.split("/")[2])
@@ -389,6 +486,20 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 }
                 self.repondre(200, json.dumps(stats, ensure_ascii=False), "application/json")
+            elif chemin == "/api/pertinence":
+                offres = con.execute("SELECT * FROM offres ORDER BY id DESC").fetchall()
+                data = []
+                for o in offres:
+                    _, resultats = pertinence_offre(con, o["id"])
+                    data.append({
+                        "offre_id": o["id"], "titre": o["titre"],
+                        "candidats": [
+                            {"id": r["id"], "nom": r["nom"], "etape": r["etape"],
+                             "score": r["score"], "mots_cles": r["mots_cles"]}
+                            for r in resultats
+                        ],
+                    })
+                self.repondre(200, json.dumps(data, ensure_ascii=False), "application/json")
             elif chemin == "/api/candidats":
                 rows = con.execute(
                     "SELECT c.id, c.nom, c.email, c.etape, o.titre AS offre FROM candidats c "
