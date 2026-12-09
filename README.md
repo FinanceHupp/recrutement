@@ -1,0 +1,31 @@
+# Application de gestion des recrutements
+
+Application web complète (type ATS léger) pour gérer un process de recrutement :
+
+- **Offres d'emploi** : création, liste, suppression (titre, service, localisation, type de contrat, description).
+- **Candidatures** : enregistrement d'un candidat rattaché à une offre (nom, email, téléphone, CV/motivations), avec validation de l'email.
+- **Pipeline de recrutement** en 6 étapes : Candidature reçue → Présélection → Entretien → Offre envoyée → Embauché, plus Rejeté (étapes terminales). Chaque changement est journalisé avec date et commentaire.
+- **Fiche candidat** : changement d'étape, historique complet du process, suppression.
+- **Tableau de bord** : statistiques (offres ouvertes, candidatures, process en cours, embauches, répartition par étape) et candidatures récentes.
+- **API JSON** : `GET /api/stats` et `GET /api/candidats`.
+
+## Prérequis
+
+Python 3.10+ uniquement — aucune dépendance externe (serveur `http.server` + base SQLite embarquée).
+
+## Lancement
+
+```bash
+python3 app.py
+```
+
+Puis ouvrir http://127.0.0.1:8000 dans un navigateur. Les données sont stockées dans `recrutement.db` (créé automatiquement).
+
+## Mise en ligne (à faire de votre côté)
+
+L'application écoute sur `127.0.0.1:8000` (boucle locale uniquement). Pour la rendre accessible en ligne, déployez-la vous-même sur un hébergeur acceptant Python, par exemple :
+
+- **Render / Railway / Fly.io** : déployer ce dossier, lancer `python3 app.py` (adapter `PORT` via variable d'environnement si l'hébergeur l'impose).
+- **VPS (OVH, Hetzner, etc.)** : lancer le script derrière un reverse proxy (nginx) en service systemd.
+
+Conseil : protéger l'accès par une authentification (HTTP basic via le reverse proxy, ou ajouter un module de login) avant toute mise en ligne, car l'application ne gère pas les comptes utilisateurs.
