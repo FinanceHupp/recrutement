@@ -2,7 +2,10 @@
 
 Application web complète (type ATS léger) pour gérer un process de recrutement :
 
-- **Offres d'emploi** : création, liste, suppression (titre, service, localisation, type de contrat, description).
+- **Annonces (offres d'emploi)** — création en deux modes uniquement :
+  1. **Dépôt d'un document fiche de poste** (PDF/DOCX/TXT) : le texte est extrait automatiquement et pré-rempli ;
+  2. **Génération par l'IA** à partir des éléments communiqués par le client, complétée par les connaissances du poste (missions, profil, compétences, avantages types) — via l'API Mistral si `MISTRAL_API_KEY` est définie, sinon via un modèle structuré local.
+  Puis liste et suppression des annonces.
 - **Candidatures** : enregistrement d'un candidat rattaché à une offre (nom, email, téléphone, CV/motivations), avec validation de l'email.
 - **Pipeline de recrutement** en 6 étapes : Candidature reçue → Présélection → Entretien → Offre envoyée → Embauché, plus Rejeté (étapes terminales). Chaque changement est journalisé avec date et commentaire.
 - **Fiche candidat** : changement d'étape, historique complet du process, suppression.

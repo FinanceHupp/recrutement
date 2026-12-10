@@ -87,3 +87,70 @@ def score(cv, offre_text):
         except Exception:
             pass
     return score_local(cv, offre_text)
+
+
+def _appel_llm(prompt, api_key):
+    body = json.dumps(
+        {
+            "model": "mistral-small-latest",
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.7,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.mistral.ai/v1/chat/completions",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    return data["choices"][0]["message"]["content"].strip()
+
+
+def fiche_poste(elements, titre, localisation="", contrat="CDI"):
+    """Génère une fiche de poste à partir des éléments communiqués par le client.
+
+    Avec MISTRAL_API_KEY : rédaction par le modèle Mistral (complétée par ses
+    connaissances des éléments types du poste). Sinon : fiche structurée locale.
+    """
+    api_key = os.environ.get("MISTRAL_API_KEY", "").strip()
+    if api_key:
+        try:
+            prompt = (
+                "Tu es un recruteur. Rédige en français une fiche de poste complète et professionnelle "
+                f"pour le poste de « {titre} » ({localisation or 'localisation non précisée'}, contrat : {contrat}).\n"
+                "Éléments communiqués par le client :\n" + elements + "\n\n"
+                "Complète avec tes connaissances : missions types du poste, profil recherché, compétences "
+                "requises, avantages usuels. Structure : CONTEXTE, MISSIONS, PROFIL RECHERCHÉ, "
+                "COMPÉTENCES, AVANTAGES."
+            )
+            return _appel_llm(prompt, api_key)
+        except Exception:
+            pass
+    return f"""FICHE DE POSTE — {titre.upper()} ({localisation or "localisation à préciser"} — {contrat})
+
+ÉLÉMENTS COMMUNIQUÉS PAR LE CLIENT :
+{elements}
+
+MISSIONS PRINCIPALES :
+- Assurer les missions confiées conformément aux objectifs définis avec le client
+- Collaborer avec les équipes internes et les interlocuteurs externes
+- Garantir la qualité des livrables et le respect des délais
+
+PROFIL RECHERCHÉ :
+- Formation et/ou expérience en lien avec le poste de {titre}
+- Rigueur, autonomie et sens du travail en équipe
+- Bonnes capacités de communication en français
+
+COMPÉTENCES ATTENDUES :
+- Maîtrise des outils et méthodes propres au poste
+- Capacité d'adaptation et d'apprentissage continu
+
+AVANTAGES :
+- Intégration dans une équipe dynamique
+- Rémunération selon profil et expérience
+- Perspectives d'évolution
+"""

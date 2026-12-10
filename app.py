@@ -346,17 +346,41 @@ def page_offres(con, msg=""):
     return page("Offres", contenu, "offres")
 
 
-def page_nouvelle_offre(con, erreurs=""):
+def page_nouvelle_offre(con, erreurs="", valeurs=None):
+    v = valeurs or {}
+
+    def val(k):
+        return esc(v.get(k, ""))
+
+    contrats = "".join(
+        f'<option {"selected" if v.get("type_contrat", "CDI") == c else ""}>{c}</option>'
+        for c in ["CDI", "CDD", "Stage", "Alternance", "Freelance"]
+    )
     contenu = f"""
-    <div class="carte"><h2>Nouvelle offre d'emploi</h2>
+    <div class="carte"><h2>1️⃣ Dépôt d'une fiche de poste (document)</h2>
+    <p><small>Déposez un document fiche de poste (PDF, DOCX, TXT, MD) : son texte est extrait automatiquement et pré-rempli dans le formulaire de publication ci-dessous.</small></p>
+    <form method="post" action="/offres/import-fiche" enctype="multipart/form-data">
+      <input type="file" name="fiche" required accept=".pdf,.docx,.txt,.md">
+      <div style="margin-top:10px"><button type="submit">Extraire la fiche de poste</button></div>
+    </form></div>
+    <div class="carte"><h2>2️⃣ Génération de la fiche de poste par l'IA</h2>
+    <p><small>Indiquez le poste et les éléments communiqués par le client : l'IA rédige une fiche de poste complète, complétée par les missions, compétences et avantages types du métier.</small></p>
+    <form method="post" action="/offres/generer">
+      <label>Intitulé du poste *</label><input name="titre" required value="{val('titre')}">
+      <label>Localisation</label><input name="localisation" value="{val('localisation')}">
+      <label>Type de contrat</label><select name="type_contrat">{contrats}</select>
+      <label>Éléments communiqués par le client *</label><textarea name="elements" rows="4" required placeholder="Ex. besoin d'un développeur Python senior pour 6 mois, équipe de 5 personnes, démarrage immédiat...">{val('elements')}</textarea>
+      <div style="margin-top:10px"><button type="submit">Générer la fiche avec l'IA</button></div>
+    </form></div>
+    <div class="carte"><h2>📝 Annonce à publier</h2>
     {erreurs}
     <form method="post" action="/offres">
-      <label>Titre du poste *</label><input name="titre" required>
-      <label>Service *</label><input name="service" required>
-      <label>Localisation *</label><input name="localisation" required>
+      <label>Titre du poste *</label><input name="titre" required value="{val('titre')}">
+      <label>Service *</label><input name="service" required value="{val('service')}">
+      <label>Localisation *</label><input name="localisation" required value="{val('localisation')}">
       <label>Type de contrat *</label>
-      <select name="type_contrat"><option>CDI</option><option>CDD</option><option>Stage</option><option>Alternance</option><option>Freelance</option></select>
-      <label>Description</label><textarea name="description" rows="5"></textarea>
+      <select name="type_contrat">{contrats}</select>
+      <label>Fiche de poste / description</label><textarea name="description" rows="10">{val('description')}</textarea>
       <div style="margin-top:14px"><button type="submit">Publier l'offre</button>
       <a class="bouton secondaire" href="/offres">Annuler</a></div>
     </form></div>"""
@@ -807,6 +831,43 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 con.commit()
                 self.rediriger("/cvtheque", f"CV « {nom_fichier} » importé ({len(texte)} caractères extraits).")
+                return
+            if chemin == "/offres/import-fiche":
+                ct = self.headers.get("Content-Type", "")
+                brut = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if "multipart/form-data" not in ct:
+                    self.repondre(400, page("Erreur", "<div class='carte'>Format de formulaire invalide.</div>"))
+                    return
+                _, fichiers = cvimport.parse_multipart(ct, brut)
+                fiche = (fichiers.get("fiche") or [None])[0]
+                if not fiche or not fiche[0] or len(fiche[2]) > cvimport.TAILLE_MAX:
+                    self.repondre(200, page_nouvelle_offre(con, "<p style='color:#c0392b'>Fichier manquant ou trop volumineux (max 10 Mo).</p>"))
+                    return
+                texte, type_detecte = cvimport.extraire_texte(fiche[0], fiche[2])
+                if not texte:
+                    self.repondre(200, page_nouvelle_offre(con, f"<p style='color:#c0392b'>Aucun texte extractible depuis « {esc(fiche[0])} » ({type_detecte}).</p>"))
+                    return
+                nom = re.sub(r"\.[^.]+$", "", fiche[0])
+                nom = re.sub(r"[_\-]+", " ", nom).strip().title()
+                self.repondre(200, page_nouvelle_offre(con, valeurs={
+                    "titre": nom, "description": texte,
+                    "localisation": "", "service": "", "type_contrat": "CDI",
+                }))
+                return
+            if chemin == "/offres/generer":
+                f = self.form()
+                if not f.get("titre", "").strip() or not f.get("elements", "").strip():
+                    self.repondre(200, page_nouvelle_offre(con, "<p style='color:#c0392b'>Intitulé du poste et éléments du client requis.</p>"))
+                    return
+                description = scoring.fiche_poste(
+                    f["elements"].strip(), f["titre"].strip(),
+                    f.get("localisation", "").strip(), f.get("type_contrat", "CDI"),
+                )
+                self.repondre(200, page_nouvelle_offre(con, valeurs={
+                    "titre": f["titre"].strip(), "localisation": f.get("localisation", "").strip(),
+                    "type_contrat": f.get("type_contrat", "CDI"), "service": "",
+                    "description": description, "elements": f["elements"].strip(),
+                }))
                 return
             f = self.form()
             if chemin == "/offres":
