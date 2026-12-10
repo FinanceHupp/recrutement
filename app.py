@@ -249,11 +249,13 @@ def badge_score(score):
 
 
 def pertinence_offre(con, oid):
+    """Compare TOUS les CV de la base à l'offre donnée, même non correspondants."""
     o = con.execute("SELECT * FROM offres WHERE id = ?", (oid,)).fetchone()
     if not o:
         return None, []
     lignes = con.execute(
-        "SELECT id, nom, email, cv, etape FROM candidats WHERE offre_id = ? ORDER BY id DESC", (oid,)
+        "SELECT c.id, c.nom, c.email, c.cv, c.etape, c.offre_id, o2.titre AS annonce_origine "
+        "FROM candidats c LEFT JOIN offres o2 ON o2.id = c.offre_id ORDER BY c.id DESC"
     ).fetchall()
     resultats = []
     for r in lignes:
@@ -261,6 +263,7 @@ def pertinence_offre(con, oid):
         score, mots = scoring.score(r["cv"] or "", texte_offre)
         resultats.append(
             {"id": r["id"], "nom": r["nom"], "email": r["email"], "etape": r["etape"],
+             "offre_id": r["offre_id"], "annonce_origine": r["annonce_origine"] or "—",
              "score": score, "mots_cles": mots}
         )
     resultats.sort(key=lambda x: x["score"], reverse=True)
@@ -465,23 +468,26 @@ def page_pertinence_offre(con, oid, msg=""):
     lignes = "".join(
         f"<tr><td>{badge_score(r['score'])}</td>"
         f"<td><a href='/candidats/{r['id']}'><strong>{esc(r['nom'])}</strong></a><br><small>{esc(r['email'])}</small></td>"
+        f"<td>{esc(r['annonce_origine'])}</td>"
         f"<td>{badge(r['etape'])}</td>"
         f"<td><small>{esc(', '.join(r['mots_cles'][:8])) or '—'}</small></td>"
         f"<td>"
         + (f"<form method='post' action='/candidats/{r['id']}/etape' style='display:inline'>"
            f"<input type='hidden' name='etape' value='preselection'>"
+           f"<input type='hidden' name='offre_id' value='{o['id']}'>"
            f"<input type='hidden' name='commentaire' value='Sélectionné automatiquement par le moteur de pertinence IA'>"
            f"<button class='bouton' type='submit'>Passer en présélection</button></form>"
            if r["etape"] == "recu" else "")
         + "</td></tr>"
         for r in resultats
-    ) or '<tr><td colspan="5">Aucune candidature pour cette offre.</td></tr>'
+    ) or '<tr><td colspan="6">Aucun CV dans la CVthèque.</td></tr>'
     contenu = f"""
     {'<div class="msg">' + esc(msg) + '</div>' if msg else ''}
     <div class="carte">
       <h2>🎯 Pertinence des CV — {esc(o['titre'])}</h2>
+      <p><small>Comparaison de <strong>{len(resultats)} CV</strong> (toute la CVthèque, y compris les profils non correspondants) avec cette annonce.</small></p>
       <p><a class="bouton secondaire" href="/offres">← Retour aux offres</a></p>
-      <table><tr><th>Score IA</th><th>Candidat</th><th>Étape</th><th>Mots-clés correspondants</th><th>Action</th></tr>{lignes}</table>
+      <table><tr><th>Score IA</th><th>Candidat</th><th>Annonce d'origine</th><th>Étape</th><th>Mots-clés correspondants</th><th>Action</th></tr>{lignes}</table>
     </div>"""
     return page(f"Pertinence — {o['titre']}", contenu, "pertinence")
 
@@ -720,9 +726,10 @@ class Handler(BaseHTTPRequestHandler):
                 for o in offres:
                     _, resultats = pertinence_offre(con, o["id"])
                     data.append({
-                        "offre_id": o["id"], "titre": o["titre"],
+                        "offre_id": o["id"], "titre": o["titre"], "cv_compares": len(resultats),
                         "candidats": [
                             {"id": r["id"], "nom": r["nom"], "etape": r["etape"],
+                             "annonce_origine": r["annonce_origine"],
                              "score": r["score"], "mots_cles": r["mots_cles"]}
                             for r in resultats
                         ],
@@ -914,6 +921,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.repondre(404, page("Introuvable", "<div class='carte'>Candidat introuvable.</div>"))
                     return
                 con.execute("UPDATE candidats SET etape = ? WHERE id = ?", (nouvelle, cid))
+                nouvelle_offre = f.get("offre_id", "")
+                if nouvelle_offre and con.execute("SELECT id FROM offres WHERE id = ?", (nouvelle_offre,)).fetchone():
+                    con.execute("UPDATE candidats SET offre_id = ? WHERE id = ?", (nouvelle_offre, cid))
                 con.execute(
                     "INSERT INTO historique (candidat_id, ancienne_etape, nouvelle_etape, commentaire, date) "
                     "VALUES (?,?,?,?,?)",

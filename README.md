@@ -15,7 +15,7 @@ Application web complète (type ATS léger) pour gérer un process de recrutemen
 - **Glisser-déposer en masse, 100 % automatique** : déposez vos CV dans la zone prévue et l'import démarre immédiatement (aucun bouton, aucune annonce requise — jusqu'à 10 Mo par fichier). Un candidat est créé par fichier, avec le nom déduit du nom de fichier, et rattaché à l'espace interne « CVthèque (sans annonce) ».
 - **Recherche en langage naturel** : barre de recherche façon assistant — les profils cités proviennent uniquement de vos données.
 - **Interface MATCHUPP 2.0** : sidebar sombre, bandeau « temps gagné », carte « Le point du jour ».
-- **Sélection intelligente des CV (IA)** : onglet « 🎯 Pertinence IA » qui score chaque candidature (0–100 %) par rapport à l'offre et classe les CV les plus pertinents, avec les mots-clés correspondants et un bouton pour passer automatiquement les meilleurs candidats en présélection.
+- **Sélection intelligente des CV (IA)** : onglet « 🎯 Pertinence IA » qui compare **tous les CV de la CVthèque** à chaque annonce (y compris les profils à 0 %), les score (0–100 %) et les classe, avec les mots-clés correspondants et l'annonce d'origine. Un bouton permet de passer un CV en présélection, ce qui le rattache automatiquement à l'annonce concernée.
 
 Le scoring fonctionne **hors ligne** par défaut (analyse de mots-clés en Python pur, aucune dépendance). Si la variable d'environnement `MISTRAL_API_KEY` est définie, l'évaluation est confiée à l'API Mistral (bascule automatique sur le mode local en cas d'erreur).
 
