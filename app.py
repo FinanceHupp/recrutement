@@ -75,8 +75,20 @@ def init_db():
         );
         """
     )
+    con.execute(
+        "INSERT INTO offres (titre, service, localisation, type_contrat, description, statut, date_creation) "
+        "SELECT '📥 CVthèque (sans annonce)', 'Système', '—', '—', "
+        "'Candidats importés automatiquement par glisser-déposer, sans annonce liée.', 'ouverte', ? "
+        "WHERE NOT EXISTS (SELECT 1 FROM offres WHERE service = 'Système')",
+        (now(),),
+    )
     con.commit()
     con.close()
+
+
+def offre_systeme_id(con):
+    r = con.execute("SELECT id FROM offres WHERE service = 'Système' ORDER BY id LIMIT 1").fetchone()
+    return r["id"] if r else None
 
 
 def db():
@@ -256,7 +268,7 @@ def pertinence_offre(con, oid):
 
 
 def options_offres(con, selected=""):
-    rows = con.execute("SELECT id, titre FROM offres ORDER BY titre").fetchall()
+    rows = con.execute("SELECT id, titre FROM offres WHERE service != 'Système' ORDER BY titre").fetchall()
     return "".join(
         f'<option value="{r["id"]}" {"selected" if str(r["id"]) == selected else ""}>{esc(r["titre"])}</option>'
         for r in rows
@@ -272,7 +284,7 @@ def options_etapes(selected=""):
 
 def page_accueil(con):
     global HEURES_GAIN
-    total_offres = con.execute("SELECT COUNT(*) c FROM offres WHERE statut='ouverte'").fetchone()["c"]
+    total_offres = con.execute("SELECT COUNT(*) c FROM offres WHERE statut='ouverte' AND service != 'Système'").fetchone()["c"]
     total_cand = con.execute("SELECT COUNT(*) c FROM candidats").fetchone()["c"]
     en_cours = con.execute(
         "SELECT COUNT(*) c FROM candidats WHERE etape NOT IN ('embauche','rejete')"
@@ -315,7 +327,7 @@ def page_accueil(con):
 
 
 def page_offres(con, msg=""):
-    rows = con.execute("SELECT * FROM offres ORDER BY id DESC").fetchall()
+    rows = con.execute("SELECT * FROM offres WHERE service != 'Système' ORDER BY id DESC").fetchall()
     body = "".join(
         f"<tr><td><strong>{esc(r['titre'])}</strong><br><small>{esc(r['description'])}</small></td>"
         f"<td>{esc(r['service'])}</td><td>{esc(r['localisation'])}</td><td>{esc(r['type_contrat'])}</td>"
@@ -451,7 +463,7 @@ def page_pertinence_offre(con, oid, msg=""):
 
 
 def page_pertinence_globale(con):
-    offres = con.execute("SELECT * FROM offres WHERE statut = 'ouverte' ORDER BY id DESC").fetchall()
+    offres = con.execute("SELECT * FROM offres WHERE statut = 'ouverte' AND service != 'Système' ORDER BY id DESC").fetchall()
     blocs = ""
     for o in offres:
         _, resultats = pertinence_offre(con, o["id"])
@@ -531,8 +543,7 @@ def page_cvtheque(con, msg=""):
         <div class="dropzone" id="dropzone">📂 Glissez-déposez vos CV ici, ou cliquez pour parcourir<br><span id="nb-fichiers"></span></div>
         <input type="file" name="fichiers" id="fichiers" multiple style="display:none" accept=".pdf,.docx,.txt,.md,.csv,.jpg,.jpeg,.png,.gif,.bmp,.webp">
         <ul id="fichiers-liste"></ul>
-        <label>Annonce visée *</label><select name="offre_id">{options_offres(con)}</select>
-        <div style="margin-top:14px"><button type="submit">Importer la sélection</button></div>
+        <p style="margin-bottom:0"><small>Import immédiat et automatique à chaque dépôt — aucune annonce requise (les CV partent dans « CVthèque (sans annonce) »).</small></p>
       </form>
     </div>
     <div class="carte">
@@ -721,12 +732,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.repondre(400, page("Erreur", "<div class='carte'>Format de formulaire invalide.</div>"))
                     return
                 champs, fichiers = cvimport.parse_multipart(ct, brut)
-                offre = con.execute("SELECT id FROM offres WHERE id = ?", (champs.get("offre_id", ""),)).fetchone()
-                if not offre:
-                    self.repondre(200, page_cvtheque(con, "Annonce invalide."))
-                    return
                 if fichiers.get("fichiers"):
-                    # Dépôt en masse : un candidat par fichier, nom déduit du nom de fichier
+                    # Dépôt automatique en masse : rattaché à l'annonce interne « CVthèque », sans annonce liée
+                    offre_id = offre_systeme_id(con)
                     importes, recalés = [], []
                     for nom_fichier, type_fichier, contenu in fichiers["fichiers"]:
                         if not nom_fichier or len(contenu) > cvimport.TAILLE_MAX:
@@ -741,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
                         cur = con.execute(
                             "INSERT INTO candidats (nom, email, telephone, offre_id, cv, etape, date_candidature) "
                             "VALUES (?,?,?,?,?,'recu',?)",
-                            (nom, "", "", offre["id"], cv, now()),
+                            (nom, "", "", offre_id, cv, now()),
                         )
                         cid = cur.lastrowid
                         con.execute(
@@ -760,6 +768,10 @@ class Handler(BaseHTTPRequestHandler):
                     if recalés:
                         msg += f" {len(recalés)} fichier(s) ignoré(s) (trop volumineux) : {', '.join(recalés)}."
                     self.rediriger("/cvtheque", msg)
+                    return
+                offre = con.execute("SELECT id FROM offres WHERE id = ?", (champs.get("offre_id", ""),)).fetchone()
+                if not offre:
+                    self.repondre(200, page_cvtheque(con, "Annonce invalide."))
                     return
                 fichier = (fichiers.get("fichier") or [None])[0]
                 if not fichier or not fichier[0]:
