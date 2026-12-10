@@ -24,7 +24,7 @@ def parse_multipart(content_type, body):
         filename = part.get_filename()
         payload = part.get_payload(decode=True) or b""
         if filename:
-            fichiers[nom] = (filename, part.get_content_type(), payload)
+            fichiers.setdefault(nom, []).append((filename, part.get_content_type(), payload))
         elif nom:
             champs[nom] = payload.decode("utf-8", "ignore")
     return champs, fichiers

@@ -7,6 +7,7 @@ Lancement : python3 app.py  ->  http://127.0.0.1:8000
 
 import html
 import json
+import os
 import re
 import sqlite3
 from datetime import datetime
@@ -160,6 +161,9 @@ PAGE = """<!DOCTYPE html>
  .pointdujour .gros {{ font-size: 22px; font-weight: 800; color: #2C3E50; margin: 6px 0; }}
  .pointdujour .gros span {{ color: #FF6B35; }}
  .pointdujour p {{ margin: 0; color: #4a5a6a; }}
+ .dropzone {{ border: 2px dashed #FF6B35; border-radius: 10px; padding: 36px; text-align: center; color: #5a6b7c; cursor: pointer; background: #fff8f5; font-size: 14.5px; }}
+ .dropzone.over {{ background: #ffe9df; border-color: #e85a26; color: #1a1a1a; }}
+ #fichiers-liste {{ margin: 10px 0 0; padding-left: 20px; font-size: 13px; color: #2C3E50; }}
 </style>
 </head>
 <body>
@@ -183,6 +187,7 @@ PAGE = """<!DOCTYPE html>
 {hero}
 <div class="contenu">{contenu}</div>
 </div>
+<script src="/static/app.js"></script>
 </body>
 </html>"""
 
@@ -520,6 +525,17 @@ def page_cvtheque(con, msg=""):
     contenu = f"""
     {'<div class="msg">' + esc(msg) + '</div>' if msg else ''}
     <div class="carte">
+      <h2>⚡ Dépôt en masse (glisser-déposer)</h2>
+      <p><small>Glissez plusieurs CV d'un coup (PDF, DOCX, TXT, JPG/PNG). Un candidat est créé par fichier ; le nom du candidat est déduit du nom de fichier.</small></p>
+      <form method="post" action="/cvtheque/import" enctype="multipart/form-data">
+        <div class="dropzone" id="dropzone">📂 Glissez-déposez vos CV ici, ou cliquez pour parcourir<br><span id="nb-fichiers"></span></div>
+        <input type="file" name="fichiers" id="fichiers" multiple style="display:none" accept=".pdf,.docx,.txt,.md,.csv,.jpg,.jpeg,.png,.gif,.bmp,.webp">
+        <ul id="fichiers-liste"></ul>
+        <label>Annonce visée *</label><select name="offre_id">{options_offres(con)}</select>
+        <div style="margin-top:14px"><button type="submit">Importer la sélection</button></div>
+      </form>
+    </div>
+    <div class="carte">
       <h2>🗂️ Importer un CV</h2>
       <p><small>Formats acceptés : PDF, DOCX, TXT, MD — et images (JPG/PNG) conservées telles quelles (saisie manuelle du texte ensuite). Taille max : 10 Mo.</small></p>
       <form method="post" action="/cvtheque/import" enctype="multipart/form-data">
@@ -593,6 +609,10 @@ class Handler(BaseHTTPRequestHandler):
             HEURES_GAIN = con.execute("SELECT COUNT(*) c FROM historique").fetchone()["c"]
             if chemin == "/":
                 self.repondre(200, page_accueil(con))
+            elif chemin == "/static/app.js":
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static_app.js"), "rb") as fh:
+                    self.repondre(200, fh.read().decode("utf-8"), "application/javascript; charset=utf-8")
+                return
             elif chemin == "/recherche":
                 q = parse_qs(url.query).get("q", [""])[0]
                 self.repondre(200, page_recherche(con, q))
@@ -701,7 +721,47 @@ class Handler(BaseHTTPRequestHandler):
                     self.repondre(400, page("Erreur", "<div class='carte'>Format de formulaire invalide.</div>"))
                     return
                 champs, fichiers = cvimport.parse_multipart(ct, brut)
-                fichier = fichiers.get("fichier")
+                offre = con.execute("SELECT id FROM offres WHERE id = ?", (champs.get("offre_id", ""),)).fetchone()
+                if not offre:
+                    self.repondre(200, page_cvtheque(con, "Annonce invalide."))
+                    return
+                if fichiers.get("fichiers"):
+                    # Dépôt en masse : un candidat par fichier, nom déduit du nom de fichier
+                    importes, recalés = [], []
+                    for nom_fichier, type_fichier, contenu in fichiers["fichiers"]:
+                        if not nom_fichier or len(contenu) > cvimport.TAILLE_MAX:
+                            recalés.append(nom_fichier or "(sans nom)")
+                            continue
+                        texte, type_detecte = cvimport.extraire_texte(nom_fichier, contenu)
+                        cv = texte
+                        if not cv and type_detecte == "image":
+                            cv = "[CV importé sous forme d'image — texte non extractible automatiquement, à compléter manuellement]"
+                        nom = re.sub(r"\.[^.]+$", "", nom_fichier)
+                        nom = re.sub(r"[_\-]+", " ", nom).strip().title() or "Candidat sans nom"
+                        cur = con.execute(
+                            "INSERT INTO candidats (nom, email, telephone, offre_id, cv, etape, date_candidature) "
+                            "VALUES (?,?,?,?,?,'recu',?)",
+                            (nom, "", "", offre["id"], cv, now()),
+                        )
+                        cid = cur.lastrowid
+                        con.execute(
+                            "INSERT INTO fichiers_cv (candidat_id, nom_fichier, type_fichier, taille, contenu, date_import) "
+                            "VALUES (?,?,?,?,?,?)",
+                            (cid, nom_fichier, type_fichier, len(contenu), contenu, now()),
+                        )
+                        con.execute(
+                            "INSERT INTO historique (candidat_id, ancienne_etape, nouvelle_etape, commentaire, date) "
+                            "VALUES (?, '', 'recu', ?, ?)",
+                            (cid, f"CV importé en masse depuis {nom_fichier} ({type_detecte}, {len(texte)} car. extraits)", now()),
+                        )
+                        importes.append(nom_fichier)
+                    con.commit()
+                    msg = f"{len(importes)} CV importé(s) en masse."
+                    if recalés:
+                        msg += f" {len(recalés)} fichier(s) ignoré(s) (trop volumineux) : {', '.join(recalés)}."
+                    self.rediriger("/cvtheque", msg)
+                    return
+                fichier = (fichiers.get("fichier") or [None])[0]
                 if not fichier or not fichier[0]:
                     self.repondre(200, page_cvtheque(con, "Aucun fichier reçu."))
                     return
@@ -715,10 +775,6 @@ class Handler(BaseHTTPRequestHandler):
                     cv = "[CV importé sous forme d'image — texte non extractible automatiquement, à compléter manuellement]"
                 if not champs.get("nom") or not EMAIL_RE.match(champs.get("email", "")):
                     self.repondre(200, page_cvtheque(con, "Nom obligatoire et email valide requis."))
-                    return
-                offre = con.execute("SELECT id FROM offres WHERE id = ?", (champs.get("offre_id", ""),)).fetchone()
-                if not offre:
-                    self.repondre(200, page_cvtheque(con, "Annonce invalide."))
                     return
                 cur = con.execute(
                     "INSERT INTO candidats (nom, email, telephone, offre_id, cv, etape, date_candidature) "

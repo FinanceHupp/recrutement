@@ -9,6 +9,7 @@ Application web complète (type ATS léger) pour gérer un process de recrutemen
 - **Tableau de bord** : statistiques (offres ouvertes, candidatures, process en cours, embauches, répartition par étape) et candidatures récentes.
 - **API JSON** : `GET /api/stats`, `GET /api/candidats` et `GET /api/pertinence`.
 - **CVthèque avec import de fichiers** : importez des CV en PDF, DOCX, TXT/MD (extraction automatique du texte, 100 % Python) ou images JPG/PNG (fichier conservé, texte à compléter). Les fichiers originaux restent téléchargeables.
+- **Glisser-déposer en masse** : zone de dépôt drag & drop dans la CVthèque pour envoyer plusieurs CV d'un coup (jusqu'à 10 Mo chacun) ; un candidat est créé par fichier, avec le nom déduit du nom de fichier.
 - **Recherche en langage naturel** : barre de recherche façon assistant — les profils cités proviennent uniquement de vos données.
 - **Interface MATCHUPP 2.0** : sidebar sombre, bandeau « temps gagné », carte « Le point du jour ».
 - **Sélection intelligente des CV (IA)** : onglet « 🎯 Pertinence IA » qui score chaque candidature (0–100 %) par rapport à l'offre et classe les CV les plus pertinents, avec les mots-clés correspondants et un bouton pour passer automatiquement les meilleurs candidats en présélection.
