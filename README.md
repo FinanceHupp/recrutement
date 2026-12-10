@@ -1,4 +1,4 @@
-# Application de gestion des recrutements
+# MATCHUPP 2.0 — Application de gestion des recrutements
 
 Application web complète (type ATS léger) pour gérer un process de recrutement :
 
@@ -8,6 +8,9 @@ Application web complète (type ATS léger) pour gérer un process de recrutemen
 - **Fiche candidat** : changement d'étape, historique complet du process, suppression.
 - **Tableau de bord** : statistiques (offres ouvertes, candidatures, process en cours, embauches, répartition par étape) et candidatures récentes.
 - **API JSON** : `GET /api/stats`, `GET /api/candidats` et `GET /api/pertinence`.
+- **CVthèque avec import de fichiers** : importez des CV en PDF, DOCX, TXT/MD (extraction automatique du texte, 100 % Python) ou images JPG/PNG (fichier conservé, texte à compléter). Les fichiers originaux restent téléchargeables.
+- **Recherche en langage naturel** : barre de recherche façon assistant — les profils cités proviennent uniquement de vos données.
+- **Interface MATCHUPP 2.0** : sidebar sombre, bandeau « temps gagné », carte « Le point du jour ».
 - **Sélection intelligente des CV (IA)** : onglet « 🎯 Pertinence IA » qui score chaque candidature (0–100 %) par rapport à l'offre et classe les CV les plus pertinents, avec les mots-clés correspondants et un bouton pour passer automatiquement les meilleurs candidats en présélection.
 
 Le scoring fonctionne **hors ligne** par défaut (analyse de mots-clés en Python pur, aucune dépendance). Si la variable d'environnement `MISTRAL_API_KEY` est définie, l'évaluation est confiée à l'API Mistral (bascule automatique sur le mode local en cas d'erreur).

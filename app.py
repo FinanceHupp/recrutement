@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import scoring
+import cvimport
 
 DB_PATH = "recrutement.db"
 HOST, PORT = "127.0.0.1", 8000
@@ -62,6 +63,15 @@ def init_db():
             commentaire TEXT NOT NULL DEFAULT '',
             date TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS fichiers_cv (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            candidat_id INTEGER NOT NULL REFERENCES candidats(id),
+            nom_fichier TEXT NOT NULL,
+            type_fichier TEXT NOT NULL,
+            taille INTEGER NOT NULL,
+            contenu BLOB NOT NULL,
+            date_import TEXT NOT NULL
+        );
         """
     )
     con.commit()
@@ -79,6 +89,17 @@ def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
+JOURS = ["LUNDI", "MARDI", "MERCREDI", "JEUDI", "VENDREDI", "SAMEDI", "DIMANCHE"]
+MOIS = ["JANVIER", "FÉVRIER", "MARS", "AVRIL", "MAI", "JUIN", "JUILLET",
+        "AOÛT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DÉCEMBRE"]
+HEURES_GAIN = 0
+
+
+def date_du_jour():
+    d = datetime.now()
+    return f"{JOURS[d.weekday()]} {d.day} {MOIS[d.month - 1]}"
+
+
 def esc(v):
     return html.escape(str(v if v is not None else ""), quote=True)
 
@@ -87,20 +108,39 @@ PAGE = """<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>{titre} — Recrutements</title>
+<title>{titre} — MATCHUPP 2.0</title>
 <style>
- body {{ font-family: system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1c2733; }}
- header {{ background: #1f3b57; color: #fff; padding: 12px 24px; display: flex; gap: 24px; align-items: center; }}
- header a {{ color: #cfe3f5; text-decoration: none; font-weight: 600; }}
- header a.actif, header a:hover {{ color: #fff; }}
- main {{ max-width: 1100px; margin: 24px auto; padding: 0 16px; }}
- .carte {{ background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }}
+ body {{ font-family: 'Segoe UI', Roboto, system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1a1a1a; display: flex; min-height: 100vh; }}
+ .sidebar {{ width: 232px; background: #2C3E50; color: #cfd8e3; padding: 22px 14px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; overflow-y: auto; }}
+ .logo {{ color: #FF6B35; font-size: 27px; font-weight: 800; letter-spacing: -1px; margin: 0 8px 26px; }}
+ .logo small {{ color: #fff; font-size: 12px; font-weight: 600; vertical-align: super; }}
+ .nouveau {{ display: block; background: #FF6B35; color: #fff; text-align: center; font-weight: 700; border-radius: 8px; padding: 11px; margin-bottom: 18px; text-decoration: none; font-size: 14px; }}
+ .nouveau:hover {{ background: #e85a26; }}
+ .nav a {{ display: flex; gap: 10px; align-items: center; color: #cfd8e3; text-decoration: none; padding: 9px 12px; border-radius: 8px; margin-bottom: 3px; font-size: 14px; }}
+ .nav a.actif, .nav a:hover {{ background: rgba(255,255,255,.09); color: #fff; }}
+ .nav .section {{ font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #7f93a8; margin: 16px 12px 6px; }}
+ .colonne-principale {{ flex: 1; min-width: 0; }}
+ .bandeau {{ background: #1A1A1A; color: #fff; padding: 10px 40px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }}
+ .bandeau .gain {{ background: #FF6B35; border-radius: 12px; padding: 2px 10px; font-weight: 700; margin-left: 8px; }}
+ .hero {{ background: #1A1A1A; color: #fff; padding: 40px 40px 46px; }}
+ .hero h1 {{ margin: 0 0 10px; font-size: 32px; font-weight: 800; }}
+ .hero h1 span {{ color: #FF6B35; }}
+ .hero p {{ margin: 0 0 22px; color: #c9c9c9; max-width: 640px; font-size: 15px; }}
+ .recherche {{ display: flex; gap: 10px; max-width: 720px; }}
+ .recherche input {{ flex: 1; padding: 13px 16px; border-radius: 8px; border: 1px solid #444; background: #262626; color: #fff; font-size: 15px; }}
+ .recherche button {{ background: #FF6B35; border: 0; color: #fff; font-weight: 700; border-radius: 8px; padding: 0 26px; font-size: 15px; cursor: pointer; }}
+ .suggestions {{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }}
+ .suggestions a {{ background: #262626; color: #ddd; border: 1px solid #444; border-radius: 16px; padding: 6px 14px; font-size: 12.5px; text-decoration: none; }}
+ .suggestions a:hover {{ border-color: #FF6B35; color: #fff; }}
+ .contenu {{ padding: 26px 40px; max-width: 1150px; }}
+ .carte {{ background: #fff; border-radius: 10px; padding: 22px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.07); }}
+ .carte h2 {{ margin-top: 0; }}
  table {{ border-collapse: collapse; width: 100%; }}
- th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid #e3e8ee; vertical-align: top; }}
- th {{ background: #eef2f6; }}
- label {{ display: block; margin: 10px 0 4px; font-weight: 600; }}
- input, select, textarea {{ width: 100%; padding: 8px; border: 1px solid #c6d0da; border-radius: 6px; box-sizing: border-box; }}
- button, .bouton {{ background: #1f6fb2; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; text-decoration: none; display: inline-block; font-size: 14px; }}
+ th, td {{ text-align: left; padding: 9px 10px; border-bottom: 1px solid #e8ebef; vertical-align: top; font-size: 14px; }}
+ th {{ background: #f0f3f6; font-size: 12.5px; text-transform: uppercase; letter-spacing: .5px; color: #5a6b7c; }}
+ label {{ display: block; margin: 10px 0 4px; font-weight: 600; font-size: 13.5px; }}
+ input, select, textarea {{ width: 100%; padding: 9px; border: 1px solid #c6d0da; border-radius: 7px; box-sizing: border-box; font-size: 14px; }}
+ button, .bouton {{ background: #FF6B35; color: #fff; border: 0; border-radius: 7px; padding: 9px 16px; cursor: pointer; text-decoration: none; display: inline-block; font-size: 14px; font-weight: 600; }}
  .bouton.secondaire {{ background: #6b7a89; }}
  .bouton.danger {{ background: #c0392b; }}
  .badge {{ display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; color: #fff; }}
@@ -108,37 +148,72 @@ PAGE = """<!DOCTYPE html>
  .etape-entretien {{ background: #8e5bd6; }} .etape-offre {{ background: #d98a06; }}
  .etape-embauche {{ background: #1e9e6a; }} .etape-rejete {{ background: #c0392b; }}
  .stats {{ display: flex; gap: 16px; flex-wrap: wrap; }}
- .stat {{ flex: 1; min-width: 140px; background: #fff; border-radius: 8px; padding: 16px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.08); }}
- .stat .nb {{ font-size: 32px; font-weight: 800; color: #1f3b57; }}
- .pipeline {{ display: flex; gap: 8px; flex-wrap: wrap; }}
- .colonne {{ flex: 1; min-width: 150px; background: #eef2f6; border-radius: 8px; padding: 10px; }}
- .colonne h3 {{ margin: 0 0 8px; font-size: 13px; text-transform: uppercase; }}
- .mini {{ background: #fff; border-radius: 6px; padding: 8px; margin-bottom: 8px; font-size: 13px; }}
- .msg {{ background: #e8f6ee; border: 1px solid #1e9e6a; padding: 10px; border-radius: 6px; margin-bottom: 16px; }}
+ .stat {{ flex: 1; min-width: 140px; background: #fff; border-radius: 10px; padding: 18px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.07); }}
+ .stat .nb {{ font-size: 34px; font-weight: 800; color: #2C3E50; }}
+ .stat .nb.orange {{ color: #FF6B35; }}
+ .pipeline {{ display: flex; gap: 10px; flex-wrap: wrap; }}
+ .colonne {{ flex: 1; min-width: 160px; background: #eceff3; border-radius: 10px; padding: 12px; }}
+ .colonne h3 {{ margin: 0 0 10px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .5px; }}
+ .mini {{ background: #fff; border-radius: 8px; padding: 9px; margin-bottom: 8px; font-size: 13px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }}
+ .msg {{ background: #fff3ec; border: 1px solid #FF6B35; padding: 11px; border-radius: 8px; margin-bottom: 18px; font-size: 14px; }}
+ .pointdujour .date {{ font-size: 12px; letter-spacing: 1.5px; color: #8a97a5; font-weight: 700; }}
+ .pointdujour .gros {{ font-size: 22px; font-weight: 800; color: #2C3E50; margin: 6px 0; }}
+ .pointdujour .gros span {{ color: #FF6B35; }}
+ .pointdujour p {{ margin: 0; color: #4a5a6a; }}
 </style>
 </head>
 <body>
-<header>
-  <a href="/" class="{nav_accueil}">📊 Tableau de bord</a>
-  <a href="/offres" class="{nav_offres}">💼 Offres</a>
-  <a href="/candidats" class="{nav_candidats}">👥 Candidats</a>
-  <a href="/pipeline" class="{nav_pipeline}">🔄 Pipeline</a>
-  <a href="/pertinence" class="{nav_pertinence}">🎯 Pertinence IA</a>
-</header>
-<main>{contenu}</main>
+<aside class="sidebar">
+  <div class="logo">matchupp<small>2.0</small></div>
+  <a class="nouveau" href="/offres/nouveau">✏️ Nouveau recrutement</a>
+  <nav class="nav">
+    <a href="/" class="{nav_accueil}">🏠 Accueil</a>
+    <a href="/candidats" class="{nav_candidats}">👤 Recrutements</a>
+    <a href="/offres" class="{nav_offres}">📢 Annonces</a>
+    <a href="/cvtheque" class="{nav_cvtheque}">🗂️ CVthèque</a>
+    <a href="/pipeline" class="{nav_pipeline}">🔄 Suivi</a>
+    <a href="/pertinence" class="{nav_pertinence}">🎯 Pertinence IA</a>
+  </nav>
+</aside>
+<div class="colonne-principale">
+<div class="bandeau">
+  <span>Ce mois-ci, MATCHUPP 2.0 vous a fait gagner au moins <span class="gain">{heures} h</span></span>
+  <span>💡 interrogez votre vivier en langage naturel</span>
+</div>
+{hero}
+<div class="contenu">{contenu}</div>
+</div>
 </body>
 </html>"""
 
+HERO = """
+<div class="hero">
+  <h1>Votre vivier, <span>en clair.</span></h1>
+  <p>Interrogez vos CV analysés en langage naturel. Le conseiller ne répond qu'à partir de vos données — et cite les profils.</p>
+  <form class="recherche" method="get" action="/recherche">
+    <input name="q" placeholder="ex. Qui a de l'expérience en facturation et parle anglais ?" value="{q}">
+    <button type="submit">Demander</button>
+  </form>
+  <div class="suggestions">
+    <a href="/recherche?q=python">Quels profils Python dans ma CVthèque ?</a>
+    <a href="/recherche?q=anglais">Combien de candidats parlent anglais ?</a>
+    <a href="/recherche?q=expérience">Qui a le plus d'expérience ?</a>
+  </div>
+</div>"""
 
-def page(titre, contenu, nav=""):
+
+def page(titre, contenu, nav="", hero=False, q="", heures=0):
     return PAGE.format(
         titre=esc(titre),
         contenu=contenu,
+        hero=HERO.format(q=esc(q)) if hero else "",
+        heures=heures if heures else HEURES_GAIN,
         nav_accueil="actif" if nav == "accueil" else "",
         nav_offres="actif" if nav == "offres" else "",
         nav_candidats="actif" if nav == "candidats" else "",
         nav_pipeline="actif" if nav == "pipeline" else "",
         nav_pertinence="actif" if nav == "pertinence" else "",
+        nav_cvtheque="actif" if nav == "cvtheque" else "",
     )
 
 
@@ -191,39 +266,47 @@ def options_etapes(selected=""):
 
 
 def page_accueil(con):
+    global HEURES_GAIN
     total_offres = con.execute("SELECT COUNT(*) c FROM offres WHERE statut='ouverte'").fetchone()["c"]
     total_cand = con.execute("SELECT COUNT(*) c FROM candidats").fetchone()["c"]
     en_cours = con.execute(
         "SELECT COUNT(*) c FROM candidats WHERE etape NOT IN ('embauche','rejete')"
     ).fetchone()["c"]
     embauches = con.execute("SELECT COUNT(*) c FROM candidats WHERE etape='embauche'").fetchone()["c"]
+    en_attente = con.execute("SELECT COUNT(*) c FROM candidats WHERE etape='recu'").fetchone()["c"]
+    HEURES_GAIN = con.execute("SELECT COUNT(*) c FROM historique").fetchone()["c"]
     par_etape = con.execute(
         "SELECT etape, COUNT(*) c FROM candidats GROUP BY etape ORDER BY c DESC"
     ).fetchall()
     recentes = con.execute(
-        "SELECT c.nom, c.email, c.etape, c.date_candidature, o.titre "
+        "SELECT c.id, c.nom, c.email, c.etape, c.date_candidature, o.titre "
         "FROM candidats c JOIN offres o ON o.id = c.offre_id ORDER BY c.id DESC LIMIT 8"
     ).fetchall()
     lignes = "".join(
         f"<tr><td>{badge(r['etape'])}</td><td>{r['c']}</td></tr>" for r in par_etape
     ) or '<tr><td colspan="2">Aucune candidature</td></tr>'
     cand = "".join(
-        f"<tr><td><a href='/candidats/{r['nom'] and ''}'></a>{esc(r['nom'])}</td>"
+        f"<tr><td><a href='/candidats/{r['id']}'><strong>{esc(r['nom'])}</strong></a></td>"
         f"<td>{esc(r['titre'])}</td><td>{badge(r['etape'])}</td><td>{esc(r['date_candidature'])}</td></tr>"
         for r in recentes
     ) or '<tr><td colspan="4">Aucune candidature pour le moment.</td></tr>'
     contenu = f"""
+    <div class="carte pointdujour">
+      <div class="date">{date_du_jour()}</div>
+      <div class="gros"><span>{en_attente}</span> candidature(s) en attente de décision</div>
+      <p>Aucun profil n'a encore été déplacé dans le suivi pour celles-ci. Consultez la <a href="/pertinence">pertinence IA</a> pour prioriser.</p>
+    </div>
     <div class="stats">
-      <div class="stat"><div class="nb">{total_offres}</div>offres ouvertes</div>
+      <div class="stat"><div class="nb">{total_offres}</div>annonces ouvertes</div>
       <div class="stat"><div class="nb">{total_cand}</div>candidatures</div>
       <div class="stat"><div class="nb">{en_cours}</div>en cours de process</div>
-      <div class="stat"><div class="nb">{embauches}</div>embauches</div>
+      <div class="stat"><div class="nb orange">{embauches}</div>embauches</div>
     </div>
     <div class="carte" style="margin-top:20px"><h2>Répartition par étape</h2><table>{lignes}</table></div>
     <div class="carte"><h2>Candidatures récentes</h2><table>
-      <tr><th>Candidat</th><th>Offre</th><th>Étape</th><th>Date</th></tr>{cand}</table></div>
+      <tr><th>Candidat</th><th>Annonce</th><th>Étape</th><th>Date</th></tr>{cand}</table></div>
     """
-    return page("Tableau de bord", contenu, "accueil")
+    return page("Accueil", contenu, "accueil", hero=True, heures=HEURES_GAIN)
 
 
 def page_offres(con, msg=""):
@@ -384,6 +467,76 @@ def page_pertinence_globale(con):
     return page("Pertinence IA", contenu, "pertinence")
 
 
+def page_recherche(con, q):
+    global HEURES_GAIN
+    HEURES_GAIN = con.execute("SELECT COUNT(*) c FROM historique").fetchone()["c"]
+    mots = scoring.tokenize(q)
+    lignes = ""
+    if mots:
+        rows = con.execute(
+            "SELECT c.id, c.nom, c.email, c.etape, c.cv, o.titre FROM candidats c "
+            "JOIN offres o ON o.id = c.offre_id ORDER BY c.id DESC"
+        ).fetchall()
+        trouves = []
+        for r in rows:
+            texte = f"{r['nom']} {r['email']} {r['titre']} {r['cv']}".lower()
+            if all(m in texte for m in mots):
+                trouves.append(r)
+        if trouves:
+            lignes = "".join(
+                f"<tr><td><a href='/candidats/{r['id']}'><strong>{esc(r['nom'])}</strong></a><br>"
+                f"<small>{esc(r['email'])}</small></td><td>{esc(r['titre'])}</td><td>{badge(r['etape'])}</td></tr>"
+                for r in trouves
+            )
+        else:
+            lignes = '<tr><td colspan="3">Aucun profil ne correspond à cette recherche.</td></tr>'
+    else:
+        lignes = '<tr><td colspan="3">Tapez une question ou des mots-clés (ex. « python anglais »).</td></tr>'
+    contenu = f"""
+    <div class="carte">
+      <h2>Résultats pour « {esc(q)} »</h2>
+      <p><small>{len(mots)} mot(s)-clé(s) recherché(s) dans les CV et profils — sources : vos données uniquement.</small></p>
+      <table><tr><th>Profil cité</th><th>Annonce</th><th>Étape</th></tr>{lignes}</table>
+    </div>"""
+    return page(f"Recherche : {q}", contenu, "accueil", hero=True, q=q, heures=HEURES_GAIN)
+
+
+def page_cvtheque(con, msg=""):
+    global HEURES_GAIN
+    HEURES_GAIN = con.execute("SELECT COUNT(*) c FROM historique").fetchone()["c"]
+    rows = con.execute(
+        "SELECT f.id, f.nom_fichier, f.type_fichier, f.taille, f.date_import, "
+        "c.id AS cand_id, c.nom, o.titre FROM fichiers_cv f "
+        "JOIN candidats c ON c.id = f.candidat_id JOIN offres o ON o.id = c.offre_id "
+        "ORDER BY f.id DESC"
+    ).fetchall()
+    lignes = "".join(
+        f"<tr><td>🗎 {esc(r['nom_fichier'])} <small>({r['taille'] // 1024} Ko, {esc(r['type_fichier'])})</small></td>"
+        f"<td><a href='/candidats/{r['cand_id']}'><strong>{esc(r['nom'])}</strong></a><br><small>{esc(r['titre'])}</small></td>"
+        f"<td>{esc(r['date_import'])}</td>"
+        f"<td><a class='bouton secondaire' href='/cvtheque/{r['id']}/telecharger'>Télécharger</a></td></tr>"
+        for r in rows
+    ) or '<tr><td colspan="4">Aucun CV importé. Utilisez le formulaire ci-dessous.</td></tr>'
+    contenu = f"""
+    {'<div class="msg">' + esc(msg) + '</div>' if msg else ''}
+    <div class="carte">
+      <h2>🗂️ Importer un CV</h2>
+      <p><small>Formats acceptés : PDF, DOCX, TXT, MD — et images (JPG/PNG) conservées telles quelles (saisie manuelle du texte ensuite). Taille max : 10 Mo.</small></p>
+      <form method="post" action="/cvtheque/import" enctype="multipart/form-data">
+        <label>Fichier CV *</label><input type="file" name="fichier" required>
+        <label>Nom du candidat *</label><input name="nom" required>
+        <label>Email *</label><input name="email" type="email" required>
+        <label>Annonce visée *</label><select name="offre_id">{options_offres(con)}</select>
+        <label>Texte du CV (complément manuel, pré-rempli si extraction auto)</label><textarea name="cv" rows="4"></textarea>
+        <div style="margin-top:14px"><button type="submit">Importer dans la CVthèque</button></div>
+      </form>
+    </div>
+    <div class="carte"><h2>CV importés ({len(rows)})</h2>
+      <table><tr><th>Fichier</th><th>Candidat</th><th>Importé le</th><th></th></tr>{lignes}</table></div>
+    """
+    return page("CVthèque", contenu, "cvtheque", heures=HEURES_GAIN)
+
+
 def page_pipeline(con):
     colonnes = ""
     for cle, label in TOUTES_ETAPES:
@@ -436,8 +589,28 @@ class Handler(BaseHTTPRequestHandler):
         msg = parse_qs(url.query).get("msg", [""])[0]
         con = db()
         try:
+            global HEURES_GAIN
+            HEURES_GAIN = con.execute("SELECT COUNT(*) c FROM historique").fetchone()["c"]
             if chemin == "/":
                 self.repondre(200, page_accueil(con))
+            elif chemin == "/recherche":
+                q = parse_qs(url.query).get("q", [""])[0]
+                self.repondre(200, page_recherche(con, q))
+            elif chemin == "/cvtheque":
+                self.repondre(200, page_cvtheque(con, msg))
+            elif chemin.startswith("/cvtheque/") and chemin.endswith("/telecharger"):
+                fid = int(chemin.split("/")[2])
+                f = con.execute("SELECT nom_fichier, type_fichier, contenu FROM fichiers_cv WHERE id = ?", (fid,)).fetchone()
+                if not f:
+                    self.repondre(404, page("Introuvable", "<div class='carte'>Fichier introuvable.</div>"))
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", f["type_fichier"] or "application/octet-stream")
+                self.send_header("Content-Disposition", f'attachment; filename="{f["nom_fichier"]}"')
+                self.send_header("Content-Length", str(len(f["contenu"])))
+                self.end_headers()
+                self.wfile.write(f["contenu"])
+                return
             elif chemin == "/offres":
                 self.repondre(200, page_offres(con, msg))
             elif chemin == "/offres/nouveau":
@@ -518,9 +691,56 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         chemin = url.path.rstrip("/") or "/"
-        f = self.form()
         con = db()
         try:
+            if chemin == "/cvtheque/import":
+                ct = self.headers.get("Content-Type", "")
+                longueur = int(self.headers.get("Content-Length", 0))
+                brut = self.rfile.read(longueur)
+                if "multipart/form-data" not in ct:
+                    self.repondre(400, page("Erreur", "<div class='carte'>Format de formulaire invalide.</div>"))
+                    return
+                champs, fichiers = cvimport.parse_multipart(ct, brut)
+                fichier = fichiers.get("fichier")
+                if not fichier or not fichier[0]:
+                    self.repondre(200, page_cvtheque(con, "Aucun fichier reçu."))
+                    return
+                nom_fichier, type_fichier, contenu = fichier
+                if len(contenu) > cvimport.TAILLE_MAX:
+                    self.repondre(200, page_cvtheque(con, "Fichier trop volumineux (max 10 Mo)."))
+                    return
+                texte, type_detecte = cvimport.extraire_texte(nom_fichier, contenu)
+                cv = champs.get("cv", "").strip() or texte
+                if not cv and type_detecte == "image":
+                    cv = "[CV importé sous forme d'image — texte non extractible automatiquement, à compléter manuellement]"
+                if not champs.get("nom") or not EMAIL_RE.match(champs.get("email", "")):
+                    self.repondre(200, page_cvtheque(con, "Nom obligatoire et email valide requis."))
+                    return
+                offre = con.execute("SELECT id FROM offres WHERE id = ?", (champs.get("offre_id", ""),)).fetchone()
+                if not offre:
+                    self.repondre(200, page_cvtheque(con, "Annonce invalide."))
+                    return
+                cur = con.execute(
+                    "INSERT INTO candidats (nom, email, telephone, offre_id, cv, etape, date_candidature) "
+                    "VALUES (?,?,?,?,?,'recu',?)",
+                    (champs.get("nom", "").strip(), champs.get("email", "").strip(), "",
+                     offre["id"], cv, now()),
+                )
+                cid = cur.lastrowid
+                con.execute(
+                    "INSERT INTO fichiers_cv (candidat_id, nom_fichier, type_fichier, taille, contenu, date_import) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (cid, nom_fichier, type_fichier, len(contenu), contenu, now()),
+                )
+                con.execute(
+                    "INSERT INTO historique (candidat_id, ancienne_etape, nouvelle_etape, commentaire, date) "
+                    "VALUES (?, '', 'recu', ?, ?)",
+                    (cid, f"CV importé depuis {nom_fichier} ({type_detecte})", now()),
+                )
+                con.commit()
+                self.rediriger("/cvtheque", f"CV « {nom_fichier} » importé ({len(texte)} caractères extraits).")
+                return
+            f = self.form()
             if chemin == "/offres":
                 if not f.get("titre") or not f.get("service") or not f.get("localisation"):
                     self.repondre(200, page_nouvelle_offre(con, "<p style='color:#c0392b'>Titre, service et localisation sont obligatoires.</p>"))
